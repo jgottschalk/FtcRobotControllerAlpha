@@ -15,6 +15,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.teamcode.flywheel.FlywheelOperate;
+import org.firstinspires.ftc.teamcode.flywheel.WindmillSensorThreshold;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -158,6 +159,8 @@ public class SC2627Base extends LinearOpMode {
             telemetry.addLine("Start pose: start position");
         }
 
+        telemetry.addData("Windmill alpha threshold", "%.1f%s", fwOperate.getWindmillAlphaThreshold(),
+                WindmillSensorThreshold.isSaved() ? " (calibrated)" : " (default, not calibrated)");
         telemetry.addData("Status", "Initialized");
         telemetry.setAutoClear(true);
         telemetry.update();
@@ -167,9 +170,9 @@ public class SC2627Base extends LinearOpMode {
     }
 
     // Autonomous segment timing: each endSegment() records how long that numbered segment took
-    private final ElapsedTime m_segmentTimer = new ElapsedTime();
-    private final List<String> m_segmentTimes = new ArrayList<>();
-    private double m_segmentTotalSeconds = 0.0;
+    protected final ElapsedTime m_segmentTimer = new ElapsedTime();
+    protected final List<String> m_segmentTimes = new ArrayList<>();
+    protected double m_segmentTotalSeconds = 0.0;
 
     /** Call right after waitForStart() in an autonomous, before the first segment. */
     protected void startSegmentTiming() {
@@ -215,6 +218,7 @@ public class SC2627Base extends LinearOpMode {
 
     protected void deactivateOuttakeMode () {
         fwOperate.toggleSpin();
+        fwOperate.stopWindmill();
     }
 
     /**

@@ -47,7 +47,7 @@ public class FlywheelParams {
     // ---- Misc ----
     /** Low-pass coefficient on measured velocity (1 = no filtering). */
     public double velFilterAlpha = 0.40;
-    public double targetRpm = 2680.0;
+    public double targetRpm = 2680.0; //4350.0 12/4/26 value
 
 
     private static File file() {

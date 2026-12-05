@@ -10,8 +10,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import org.firstinspires.ftc.teamcode.speeds;
 
-@Disabled
-//@TeleOp(name="Short Circuits: Flywheel Test", group="Linear OpMode")
+@TeleOp(name="Short Circuits: Flywheel Test", group="Linear OpMode")
 public class FlywheelTestOpMode extends OpMode {
 
     private DcMotorEx launcher = null;

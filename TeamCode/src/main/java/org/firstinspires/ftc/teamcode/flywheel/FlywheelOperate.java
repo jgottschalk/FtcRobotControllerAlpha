@@ -45,13 +45,15 @@ public class FlywheelOperate {
 
     private RevColorSensorV3 color = null;
     private String colorState = "";
+    // Windmill stops when the colour sensor's alpha is at or below this. Set per venue with the
+    // "Calibrate Windmill Sensor" OpMode; loaded once when this class is created.
+    private final double windmillAlphaThreshold = WindmillSensorThreshold.load();
 
     private double feedingMinRpm = Double.MAX_VALUE;
     private boolean droopDetected = false;
 
     private static final double SHOT_DETECT_DROP_RPM = 50.0; // Confirms ball entered
     private static final double REBOUND_THRESHOLD_RPM = 25.0; // Confirms ball left
-
 
 
     public FlywheelOperate(DcMotorEx motor, VoltageSensor vs, CRServo windmill, RevColorSensorV3 colorSensor) {
@@ -92,6 +94,7 @@ public class FlywheelOperate {
     public double getRpm() { return fw.getRpm(); }
     public double getTargetRpm() { return fw.getTargetRpm(); }
     public String getMessage() { return message; }
+    public double getWindmillAlphaThreshold() { return windmillAlphaThreshold; }
     public FlywheelController getController() { return fw; }
 
     public boolean idle() {return getState() == FlywheelState.IDLE; }
@@ -198,7 +201,7 @@ public class FlywheelOperate {
                 boolean stopWindmill = (windmillTimer.seconds() > buffer + speeds.WINDMILL_TIME_SECONDS) &&
                         //(color.blue() > 43) &&
                         //(color.blue() < 51) &&
-                        (color.alpha() <= 33) && //PMS: 45 - 50; scrimmage: 33
+                        (color.alpha() <= windmillAlphaThreshold) && // per venue, see WindmillSensorThreshold
                         (color.getDistance(DistanceUnit.CM) >= 5.5);
                         //(color.getDistance(DistanceUnit.CM) < 7.0);
 

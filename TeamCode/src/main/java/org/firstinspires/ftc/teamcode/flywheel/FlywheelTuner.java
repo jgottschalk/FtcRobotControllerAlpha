@@ -36,8 +36,7 @@ import org.firstinspires.ftc.teamcode.speeds;
  *  *   share               Save all parameters (loaded by FlywheelOperate)
  *
  */
-//@TeleOp(name = "Flywheel Tuner", group = "Linear OpMode")
-@Disabled
+@TeleOp(name = "Flywheel Tuner", group = "Linear OpMode")
 public class FlywheelTuner extends LinearOpMode {
 
     // Sweep settings
