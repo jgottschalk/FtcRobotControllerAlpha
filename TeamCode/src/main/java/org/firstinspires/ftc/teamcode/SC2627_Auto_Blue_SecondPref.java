@@ -1,8 +1,11 @@
 package org.firstinspires.ftc.teamcode;
 
 
+import android.text.TextUtils;
+
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.RobotLog;
 
 import org.firstinspires.ftc.robotcore.external.hardware.camera.BuiltinCameraDirection;
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
@@ -12,18 +15,32 @@ import org.firstinspires.ftc.vision.apriltag.AprilTagDetection;
 import org.firstinspires.ftc.vision.apriltag.AprilTagProcessor;
 import org.firstinspires.ftc.vision.apriltag.AprilTagSingleDetection;
 
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Autonomous(name="SC2627 Auto Blue Second Preference", group="Robot")
 public class SC2627_Auto_Blue_SecondPref extends SC2627Base {
 
     private static final String WEBCAM_CONFIG_NAME = "Webcam 1";
 
-    // The AprilTag that shows when the hive has tipped, for each alliance
-    private static final String BLUE_APRIL_TAG_ID = "BLUE AUDIENCE";
-    private static final String RED_APRIL_TAG_ID = "RED AUDIENCE";
+    // The AprilTag cluster the camera sees from the start position once the hive has tipped
+    // (none is seen before the tip). Blue confirmed by test; red assumed to match, not yet tested.
+    private static final String BLUE_APRIL_TAG_ID = "BLUE SCORING";
+    private static final String RED_APRIL_TAG_ID = "RED SCORING";
 
-    static final double LAUNCH_TIMEOUT_SECONDS = 8.0;
+    static final double LAUNCH_TIMEOUT_SECONDS = 12.0;
+
+    // After the second shot, intake mode runs this long to push a stuck artifact through to the windmill
+    static final double INTAKE_BURST_SECONDS = 1.0;
+
+    // Shake: when the intake burst starts, the robot makes quick forward and back pulses to nudge a
+    // stuck artifact off the gap between the intake and the robot floor, then drives back to its
+    // shooting position. The size of the shake is set by SHAKE_POWER and SHAKE_PULSE_SECONDS.
+    static final int SHAKE_PULSES = 2;                  // forward-and-back pairs
+    static final double SHAKE_POWER = 0.4;              // drive power for each pulse
+    static final double SHAKE_PULSE_SECONDS = 0.1;      // how long each forward or back pulse lasts
+    static final double SHAKE_RETURN_TIMEOUT_SECONDS = 2.0; // longest time allowed to drive back
 
     //start: hive's down side, same x as first preference, touching the south wall,
     //facing the opposite way to first preference so the robot can shoot
@@ -50,10 +67,28 @@ public class SC2627_Auto_Blue_SecondPref extends SC2627Base {
     private VisionPortal visionPortal;
     private String state = "";
 
+    // Why the launch ended, shown after parking and written to the log (tag SC2627)
+    private String launchEndReason = "launch not started";
+
+    // Intake burst state, shared by shoot() and startBurstAndShake()
+    private final ElapsedTime burstTimer = new ElapsedTime();
+    private boolean burstActive = false;
+
+    // Where the robot is when shoot() starts; every shake returns here, so repeated shakes can't drift
+    private double shootX, shootY, shootHeading;
+
+    // Every tag seen while waiting for the tip, shown after parking and written to the log (tag SC2627).
+    // Names are in quotes so a stray space or different capital letter is visible.
+    private final Set<String> tagsSeen = new LinkedHashSet<>();
+
     private void initAprilTag() {
 
         // Create the AprilTag processor the easy way.
         aprilTag = AprilTagProcessor.easyCreateWithDefaults();
+
+        // Longest detection range (fewer frames per second). The robot is stationary while
+        // watching for the tip, so the lower frame rate doesn't matter.
+        aprilTag.setDecimation(1);
 
         // Create the vision portal the easy way.
         visionPortal = VisionPortal.easyCreateWithDefaults(
@@ -135,6 +170,9 @@ public class SC2627_Auto_Blue_SecondPref extends SC2627Base {
             updatePose();
             fwOperate.update();
             addSegmentTelemetry();
+            telemetry.addData("Launch ended", launchEndReason);
+            telemetry.addData("Waiting for tag", "'%s'", tipTagName());
+            telemetry.addData("Tags seen", tagsSeen.isEmpty() ? "none" : TextUtils.join(", ", tagsSeen));
             telemetry.addData("STATE: ", state);
             telemetry.update();
         }
@@ -158,21 +196,106 @@ public class SC2627_Auto_Blue_SecondPref extends SC2627Base {
         // setSpinning(true) rather than activateOuttakeMode(): that toggles, so the second
         // shoot() would turn the flywheel off and wait forever for it to be ready.
         deactivateIntakeMode();
+        updatePose();
+        shootX = positionController.getX();
+        shootY = positionController.getY();
+        shootHeading = positionController.getHeading();
         fwOperate.setSpinning(true);
         fwOperate.launch();
         stepTimer.reset();
-        while (opModeIsActive() && !fwOperate.idle()) {
+        boolean firstBurstDone = false;
+        burstActive = false;
+        int shotsBeforeRestart = 0;   // shots counted by earlier launches, when the launch is restarted
+        int totalShots = 0;
+        launchEndReason = "stopped";
+        while (opModeIsActive()) {
+            totalShots = shotsBeforeRestart + fwOperate.getShotCount();
             if (stepTimer.seconds() > LAUNCH_TIMEOUT_SECONDS) {
+                launchEndReason = String.format("time limit, %d shots", totalShots);
                 fwOperate.stop();
                 fwOperate.stopWindmill();
                 break;
             }
+            if (fwOperate.idle()) {
+                if (totalShots >= 4) {
+                    launchEndReason = String.format("4 shots in %.1f s", stepTimer.seconds());
+                    break;
+                }
+                // The launch waits only WINDMILL_TIME_SECONDS for each artifact, so it ended because no
+                // artifact arrived: one is probably stuck. Start the launch again (the flywheel is still
+                // spinning), and run the intake burst and shake to free the stuck artifact.
+                shotsBeforeRestart = totalShots;
+                fwOperate.launch();
+                startBurstAndShake();
+                firstBurstDone = true;
+            }
+            // First intake burst and shake: once the second shot is counted
+            if (!firstBurstDone && totalShots >= 2) {
+                startBurstAndShake();
+                firstBurstDone = true;
+            }
+            // Each intake burst stops after INTAKE_BURST_SECONDS
+            if (burstActive && burstTimer.seconds() >= INTAKE_BURST_SECONDS) {
+                deactivateIntakeMode();
+                burstActive = false;
+            }
             updatePose();
             fwOperate.update();
             fwOperate.addTelemetry(telemetry);
+            telemetry.addData("Shots counted (all launches)", totalShots);
             telemetry.update();
         }
+        deactivateIntakeMode();   // in case the launch ended during the burst
+        positionController.stopMotors();   // in case the launch ended during the shake
         fwOperate.stop();   // launch done: spin the flywheel down
+        RobotLog.ii("SC2627", "Launch ended: %s", launchEndReason);
+    }
+
+    // Intake on, then shake. The windmill is stopped whenever this is called (it stops after every
+    // counted shot, and when the launch ends), and shake() doesn't call fwOperate.update(), so
+    // nothing is fed until the robot is back at its shooting position.
+    private void startBurstAndShake() {
+        activateIntakeMode();
+        burstTimer.reset();
+        burstActive = true;
+        shake();
+    }
+
+    // Quick forward and back pulses, then drive back to the shooting position recorded when shoot()
+    // started, within POSITION_TOLERANCE_INCHES and with the same heading.
+    private void shake() {
+        for (int i = 0; i < SHAKE_PULSES && opModeIsActive(); i++) {
+            drivePulse(SHAKE_POWER);
+            drivePulse(-SHAKE_POWER);
+        }
+        positionController.stopMotors();
+
+        positionController.setTargetPositionAndPath(shootX, shootY, shootHeading);
+        ElapsedTime returnTimer = new ElapsedTime();
+        while (opModeIsActive() && returnTimer.seconds() < SHAKE_RETURN_TIMEOUT_SECONDS) {
+            updatePose();
+            if (positionController.autoAssistDrive()) {
+                break;
+            }
+        }
+        positionController.stopMotors();
+    }
+
+    // Drives all four wheels at the given power for SHAKE_PULSE_SECONDS
+    private void drivePulse(double power) {
+        setDrivePower(power);
+        ElapsedTime pulseTimer = new ElapsedTime();
+        while (opModeIsActive() && pulseTimer.seconds() < SHAKE_PULSE_SECONDS) {
+            updatePose();
+        }
+    }
+
+    // All four drive wheels at the same power: positive drives forward, negative drives back
+    private void setDrivePower(double power) {
+        frontLeftDrive.setPower(power);
+        backLeftDrive.setPower(power);
+        frontRightDrive.setPower(power);
+        backRightDrive.setPower(power);
     }
 
     protected void go() {
@@ -207,6 +330,7 @@ public class SC2627_Auto_Blue_SecondPref extends SC2627Base {
                 AprilTagSingleDetection singleDet = (AprilTagSingleDetection) detection;
                 if (singleDet.metadata != null) {
                     telemetry.addLine(String.format("\n==== (ID %d) %s", singleDet.id, singleDet.metadata.name));
+                    recordTagSeen(String.format("ID %d '%s'", singleDet.id, singleDet.metadata.name));
                     telemetry.addLine(String.format("XYZ %6.1f %6.1f %6.1f  (inch)", detection.ftcPose.x, detection.ftcPose.y, detection.ftcPose.z));
                     telemetry.addLine(String.format("PRY %6.1f %6.1f %6.1f  (deg)", detection.ftcPose.pitch, detection.ftcPose.roll, detection.ftcPose.yaw));
                     telemetry.addLine(String.format("RBE %6.1f %6.1f %6.1f  (inch, deg, deg)", detection.ftcPose.range, detection.ftcPose.bearing, detection.ftcPose.elevation));
@@ -216,11 +340,13 @@ public class SC2627_Auto_Blue_SecondPref extends SC2627Base {
                     }
                 } else {
                     telemetry.addLine(String.format("\n==== (ID %d) Unknown", singleDet.id));
+                    recordTagSeen(String.format("ID %d Unknown", singleDet.id));
                     telemetry.addLine(String.format("Center %6.0f %6.0f   (pixels)", singleDet.center.x, singleDet.center.y));
                 }
             } else {
                 AprilTagClusterDetection clusterDet = (AprilTagClusterDetection) detection;
                 telemetry.addLine(String.format("\n==== Tag Cluster (%s)", clusterDet.metadata.name));
+                recordTagSeen(String.format("Cluster '%s'", clusterDet.metadata.name));
                 telemetry.addLine(String.format("Percent tags found: %d", clusterDet.percentClusterFound));
                 telemetry.addLine(String.format("XYZ %6.1f %6.1f %6.1f  (inch)", detection.ftcPose.x, detection.ftcPose.y, detection.ftcPose.z));
                 telemetry.addLine(String.format("PRY %6.1f %6.1f %6.1f  (deg)", detection.ftcPose.pitch, detection.ftcPose.roll, detection.ftcPose.yaw));
@@ -232,6 +358,14 @@ public class SC2627_Auto_Blue_SecondPref extends SC2627Base {
         }
 
         return tipSeen;
+    }
+
+    // Remembers a tag the first time it is seen, and writes it to the log once
+    private void recordTagSeen(String tag) {
+        if (tagsSeen.add(tag)) {
+            RobotLog.ii("SC2627", "AprilTag seen: %s (waiting for '%s') at %.1f s",
+                    tag, tipTagName(), m_segmentTimer.seconds());
+        }
     }
 
 }

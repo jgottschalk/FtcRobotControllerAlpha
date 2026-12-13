@@ -125,6 +125,7 @@ public class FlywheelOperate {
         feedingMinRpm = Double.MAX_VALUE;
         enter(FlywheelState.LAUNCHING);
     }
+    public int getShotCount() { return shotCount; }
 
     public void update() {
 

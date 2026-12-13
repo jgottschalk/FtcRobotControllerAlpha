@@ -226,6 +226,20 @@ public class SC2627Base extends LinearOpMode {
      * INTAKE = intake on, flywheel off; POSITIONING = both off; OUTTAKE = intake off, flywheel spinning.
      * Leaving OUTTAKE also cancels any launch in progress.
      */
+    // Parking position: the first preference auto's END_POSITION. For red it moves to the opposite
+    // side of the field (x -> -x, y -> -y, heading -> heading + PI), the same as the red autos.
+    private void goPark() {
+        double x = SC2627_Auto_Blue_FirstPref.END_POSITION.x;
+        double y = SC2627_Auto_Blue_FirstPref.END_POSITION.y;
+        double heading = SC2627_Auto_Blue_FirstPref.END_POSITION.heading;
+        if (startPos == GoToPositionController.START_POS.RED) {
+            x = -x;
+            y = -y;
+            heading = GoToPositionController.normalizeAngle(heading + Math.PI);
+        }
+        positionController.setTargetAndPlanPath(x, y, heading);
+    }
+
     protected void setXTakeMode(xTakeMode mode) {
         switch (mode) {
             case INTAKE:
@@ -390,17 +404,10 @@ public class SC2627Base extends LinearOpMode {
                     boolean currentAButtonState = gamepad1.a;
                     boolean currentBButtonState = gamepad1.b;
 
+                    // Cross or Circle: drive to the parking position, routed around the hazards
                     if ((currentAButtonState && !lastAButtonState)
                     || (currentBButtonState && !lastBButtonState)) {
-
-                        GoToPositionController.GOAL_POS position;
-                        if (currentAButtonState && !lastAButtonState) {
-                            position = GoToPositionController.GOAL_POS.NEAR;
-                        } else {
-                            position = GoToPositionController.GOAL_POS.FAR;
-                        }
-
-                        positionController.goScore(position);
+                        goPark();
                         m_driveMode = DriveMode.AUTO_ASSIST;
                     }
 
@@ -419,7 +426,6 @@ public class SC2627Base extends LinearOpMode {
 
             telemetry.addData("loop time", m_runtime.milliseconds() - lastCycleEndTime);
             telemetry.addData("drive mode", m_driveMode);
-            telemetry.addData("goal position", positionController.getGoalPosition());
             telemetry.addData("current path length", positionController.calculateTotalPathLength());
             positionController.addTelemetry();
 
