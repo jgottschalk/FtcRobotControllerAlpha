@@ -9,6 +9,7 @@ import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.hardware.rev.RevColorSensorV3;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -58,8 +59,8 @@ public class SC2627Base extends LinearOpMode {
     protected DcMotor backRightDrive = null;
     protected DcMotorEx launcher = null;
     protected DcMotorEx intake = null;
-    protected CRServo leftFeeder = null;
-    protected CRServo rightFeeder = null;
+    protected Servo leftFeeder = null;
+    protected Servo rightFeeder = null;
     protected CRServo windMill = null;
     protected RevColorSensorV3 color = null;
     protected VoltageSensor voltageSensor = null;
@@ -72,11 +73,22 @@ public class SC2627Base extends LinearOpMode {
     //modes
     protected DriveMode m_driveMode = DriveMode.MANUAL;
     protected xTakeMode m_xTakeMode = xTakeMode.INTAKE;
+    // TeleOp: feeders (left_feeder, right_feeder) are position servos, swung out and back with Circle only.
+    // true = swung out, false = at the start position.
+    protected boolean m_feedersOn = false;
+
+    // Feeder positions. A servo position runs from 0 to 1 across the servo's full travel.
+    static final double FEEDER_RANGE_DEGREES = 300.0;   // goBILDA servo in standard (position) mode
+    static final double FEEDER_SWING_DEGREES = 120.0; //TODO fine tune
+    static final double FEEDER_START_POSITION = 0.0;    // 0 to 1. If the swing goes the wrong way, use 1.0
+    // Swung position: FEEDER_SWING_DEGREES away from the start, toward the middle of the servo's travel
+    static final double FEEDER_SWUNG_POSITION = (FEEDER_START_POSITION <= 0.5)
+            ? FEEDER_START_POSITION + FEEDER_SWING_DEGREES / FEEDER_RANGE_DEGREES
+            : FEEDER_START_POSITION - FEEDER_SWING_DEGREES / FEEDER_RANGE_DEGREES;
 
     //buttons
     boolean lastYButtonState = false;
     boolean lastAButtonState = false;
-    boolean lastBButtonState = false;
     boolean lastShareButtonState = false;
 
     // Manual drive ramp: a stick command builds from 0 to full over DRIVE_RAMP_SECONDS, even if the
@@ -107,8 +119,8 @@ public class SC2627Base extends LinearOpMode {
 
         launcher = hardwareMap.get(DcMotorEx.class, "launcher");
 
-        leftFeeder = hardwareMap.get(CRServo.class, "left_feeder");
-        rightFeeder = hardwareMap.get(CRServo.class, "right_feeder");
+        leftFeeder = hardwareMap.get(Servo.class, "left_feeder");
+        rightFeeder = hardwareMap.get(Servo.class, "right_feeder");
         intake = hardwareMap.get(DcMotorEx.class, "Intook");
 
         windMill = hardwareMap.get(CRServo.class, "windmill");
@@ -132,14 +144,14 @@ public class SC2627Base extends LinearOpMode {
 
         launcher.setDirection(DcMotorSimple.Direction.REVERSE);
 
-        leftFeeder.setPower(speeds.STOP_SPEED);
-        rightFeeder.setPower(speeds.STOP_SPEED);
-
         windMill.setDirection(CRServo.Direction.FORWARD);
         windMill.setPower(speeds.STOP_SPEED);
 
-        leftFeeder.setDirection(CRServo.Direction.FORWARD);
-        rightFeeder.setDirection(CRServo.Direction.REVERSE);
+        // Mirror images: right_feeder reversed. Set the direction before the first position.
+        leftFeeder.setDirection(Servo.Direction.FORWARD);
+        rightFeeder.setDirection(Servo.Direction.REVERSE);
+        // The feeders move to the start position here, at INIT
+        setFeeders(false);
 
         pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, "pinpoint");
 
@@ -153,6 +165,22 @@ public class SC2627Base extends LinearOpMode {
             // Show what the Pinpoint itself now reports, not just what was saved
             positionController.odometry();
             telemetry.addData("Start pose", "from autonomous (%.1f, %.1f, %.1f deg)",
+                    positionController.getX(), positionController.getY(),
+                    Math.toDegrees(positionController.getHeading()));
+        } else if (!isAutonomous) {
+            // TeleOp without a pose from autonomous: start from the auto's parking position, so
+            // TeleOp can be tested by placing the robot where autonomous leaves it.
+            double x = firstPreference ? SC2627_Auto_Blue_FirstPref.END_POSITION.x : SC2627_Auto_Blue_SecondPref.END_POSITION.x;
+            double y = firstPreference ? SC2627_Auto_Blue_FirstPref.END_POSITION.y : SC2627_Auto_Blue_SecondPref.END_POSITION.y;
+            double heading = firstPreference ? SC2627_Auto_Blue_FirstPref.END_POSITION.heading : SC2627_Auto_Blue_SecondPref.END_POSITION.heading;
+            if (startPos == GoToPositionController.START_POS.RED) {
+                x = -x;
+                y = -y;
+                heading = GoToPositionController.normalizeAngle(heading + Math.PI);
+            }
+            positionController.setPose(x, y, heading);
+            positionController.odometry();
+            telemetry.addData("Start pose", "auto park position (%.1f, %.1f, %.1f deg)",
                     positionController.getX(), positionController.getY(),
                     Math.toDegrees(positionController.getHeading()));
         } else {
@@ -200,16 +228,28 @@ public class SC2627Base extends LinearOpMode {
         telemetry.addLine(String.format("Total: %.2f s", m_segmentTotalSeconds));
     }
 
+    // Intake motor on. The feeders are not moved (they stay at the start position in the autos).
     protected void activateIntakeMode() {
         intake.setPower(speeds.FULL_SPEED);
-        leftFeeder.setPower(speeds.FULL_SPEED);
-        rightFeeder.setPower(speeds.FULL_SPEED);
     }
 
+    // Intake motor off, and the feeders back to the start position
     protected void deactivateIntakeMode() {
         intake.setPower(speeds.STOP_SPEED);
-        leftFeeder.setPower(speeds.STOP_SPEED);
-        rightFeeder.setPower(speeds.STOP_SPEED);
+        setFeeders(false);
+    }
+
+    // TeleOp intake: intake motor only. The feeders are switched separately with Circle (setFeeders).
+    protected void activateIntakeMotor() {
+        intake.setPower(speeds.FULL_SPEED);
+    }
+
+    // Both feeders swung out (true) or back at the start position (false)
+    protected void setFeeders(boolean swung) {
+        double position = swung ? FEEDER_SWUNG_POSITION : FEEDER_START_POSITION;
+        leftFeeder.setPosition(position);
+        rightFeeder.setPosition(position);
+        m_feedersOn = swung;
     }
 
     protected void activateOuttakeMode () {
@@ -245,7 +285,7 @@ public class SC2627Base extends LinearOpMode {
             case INTAKE:
                 fwOperate.stop();
                 fwOperate.stopWindmill();
-                activateIntakeMode();
+                activateIntakeMotor();
                 break;
             case POSITIONING:
                 fwOperate.stop();
@@ -299,14 +339,14 @@ public class SC2627Base extends LinearOpMode {
                 case OUTTAKE:
                     if (toggleYButtonState) {
                         deactivateOuttakeMode();
-                        activateIntakeMode();
+                        activateIntakeMotor();
                         m_xTakeMode = xTakeMode.INTAKE;
                     }
                     break;
 
             }
 
-            // D-pad: jump straight to a mode (up = launch, left = intake, right = neither)
+            // D-pad: jump straight to a mode (up = positioning/drive, left = intake, right = launch)
             boolean dpadUpPressed = gamepad1.dpadUpWasPressed();
             boolean dpadLeftPressed = gamepad1.dpadLeftWasPressed();
             boolean dpadRightPressed = gamepad1.dpadRightWasPressed();
@@ -316,6 +356,11 @@ public class SC2627Base extends LinearOpMode {
                 setXTakeMode(xTakeMode.INTAKE);
             } else if (dpadRightPressed) {
                 setXTakeMode(xTakeMode.OUTTAKE);
+            }
+
+            // Circle: feeders swung out / back to the start position
+            if (gamepad1.bWasPressed()) {
+                setFeeders(!m_feedersOn);
             }
 
             double max;
@@ -402,17 +447,14 @@ public class SC2627Base extends LinearOpMode {
                 case MANUAL:
 
                     boolean currentAButtonState = gamepad1.a;
-                    boolean currentBButtonState = gamepad1.b;
 
-                    // Cross or Circle: drive to the parking position, routed around the hazards
-                    if ((currentAButtonState && !lastAButtonState)
-                    || (currentBButtonState && !lastBButtonState)) {
+                    // Cross: drive to the parking position, routed around the hazards
+                    if (currentAButtonState && !lastAButtonState) {
                         goPark();
                         m_driveMode = DriveMode.AUTO_ASSIST;
                     }
 
                     lastAButtonState = currentAButtonState;
-                    lastBButtonState = currentBButtonState;
 
                     if (m_driveMode == DriveMode.MANUAL) {
 
@@ -426,6 +468,8 @@ public class SC2627Base extends LinearOpMode {
 
             telemetry.addData("loop time", m_runtime.milliseconds() - lastCycleEndTime);
             telemetry.addData("drive mode", m_driveMode);
+            telemetry.addData("Triangle mode", m_xTakeMode);
+            telemetry.addData("Feeders", m_feedersOn ? "SWUNG" : "START");
             telemetry.addData("current path length", positionController.calculateTotalPathLength());
             positionController.addTelemetry();
 

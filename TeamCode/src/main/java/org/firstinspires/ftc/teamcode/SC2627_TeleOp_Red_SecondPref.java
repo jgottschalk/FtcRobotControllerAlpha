@@ -9,7 +9,7 @@ public class SC2627_TeleOp_Red_SecondPref extends SC2627Base {
     public void runOpMode() {
         super.initRobot(GoToPositionController.START_POS.RED, false);
         waitForStart();
-        activateIntakeMode();
+        activateIntakeMotor();   // feeders stay off; Circle switches them
         super.runOpMode();
     }
 

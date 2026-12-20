@@ -21,7 +21,7 @@ public class SC2627_TeleOp_Blue_FirstPref_Test extends SC2627Base {
 
         super.initRobot(GoToPositionController.START_POS.BLUE, true);
         waitForStart();
-        activateIntakeMode();
+        activateIntakeMotor();   // feeders stay off; Circle switches them
 
         while (opModeIsActive()) {
 
@@ -75,16 +75,11 @@ public class SC2627_TeleOp_Blue_FirstPref_Test extends SC2627Base {
         frontRightDrive.setPower(gamepad1.y ? 1.0 : 0.0);  // TRIANGLE
         backRightDrive.setPower(gamepad1.b ? 1.0 : 0.0);  // CIRCLE
 
-        if (gamepad1.dpad_up) {
-            telemetry.addLine("feeder test");
-            if (leftFeeder.getPower() > 0) {
-                leftFeeder.setPower(-1.0);
-                rightFeeder.setPower(-1.0);
-            } else {
-                leftFeeder.setPower(1.0);
-                rightFeeder.setPower(1.0);
-            }
+        // Feeder test: each press swings the feeders out or back to the start position
+        if (gamepad1.dpadUpWasPressed()) {
+            setFeeders(!m_feedersOn);
         }
+        telemetry.addData("feeder test", m_feedersOn ? "SWUNG" : "START");
 
     }
 
